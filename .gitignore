@@ -1,0 +1,21 @@
+# Data Platform Blueprint
+
+*.log
+*.tmp
+*.swp
+.DS_Store
+
+# Environment files with secrets
+.env
+*.env
+
+# Temporary files
+tmp/
+temp/
+
+# IDE files
+.vscode/
+.idea/
+
+# OS files
+Thumbs.db
