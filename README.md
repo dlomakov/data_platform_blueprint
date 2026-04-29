@@ -21,21 +21,31 @@ This repository contains a comprehensive blueprint for building a production-lik
     ↓
 [Apache Airflow] (Workflow orchestration)
     ↓
-[Apache Spark] ←→ [Apache Hive] (SQL processing)
-    ↓
-[YARN] (Resource management)
-    ↓
-[HDFS/Ozone] (Storage)
+[Apache Spark] ←→ [Hive Metastore]
+    ↓       ↓
+[YARN]  [Apache Ozone] (S3-compatible storage)
+(Resource management)
 ```
+
+## Data Flow
+
+1. **Data Ingestion**: Files uploaded to Ozone
+2. **Metadata Management**: Hive Metastore tracks table schemas and Ozone locations
+3. **Processing**: Spark reads from Ozone using Hive metadata
+4. **Orchestration**: Airflow schedules data pipelines
+5. **Analytics**: ClickHouse reads processed data from Ozone
 
 ## Deployment Steps
 
-1. [01-ozone](docs/01-ozone/) - Apache Ozone Setup
-2. [02-yarn](docs/02-yarn/) - YARN Cluster Setup
+**Core Infrastructure** (required in order):
+1. [01-ozone](docs/01-ozone/) - Apache Ozone (S3-compatible storage)
+2. [02-yarn](docs/02-yarn/) - YARN (resource management for Spark)
 3. [03-spark](docs/03-spark/) - Apache Spark on YARN + Jupyter Lab
-4. [04-hive](docs/04-hive/) - Apache Hive + MySQL Metastore
-5. [05-airflow](docs/05-airflow/) - Apache Airflow
-6. [06-clickhouse](docs/06-clickhouse/) - ClickHouse Serving Layer
+4. [04-hive](docs/04-hive/) - Hive Metastore (metadata for Spark+Ozone)
+
+**Additional Components**:
+5. [05-airflow](docs/05-airflow/) - Apache Airflow (orchestration)
+6. [06-clickhouse](docs/06-clickhouse/) - ClickHouse (analytical queries)
 
 ## Prerequisites
 

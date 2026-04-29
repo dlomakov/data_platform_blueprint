@@ -1,17 +1,23 @@
 # 02. YARN Cluster Setup
 
-This guide covers the installation and configuration of Apache Hadoop YARN cluster for resource management and job scheduling.
+This guide covers the installation and configuration of Apache YARN (Yet Another Resource Negotiator) for resource management and cluster coordination.
 
 ## Overview
 
-YARN (Yet Another Resource Negotiator) is Hadoop's resource management layer that allows multiple data processing engines to share cluster resources.
+YARN is Hadoop's resource management layer that enables multiple data processing engines (like Spark) to share cluster resources efficiently. In this setup, YARN is used primarily for managing Spark job execution.
+
+## Why YARN?
+
+- **Resource Management**: Allocate CPU and memory to Spark jobs
+- **Multi-tenancy**: Share cluster resources between multiple users
+- **High Availability**: Built-in HA support for production deployments
+- **Job Scheduling**: Fair or capacity schedulers for workload balancing
 
 ## Cluster Topology
 
-- **NameNode**: Manages HDFS namespace and metadata
-- **DataNode**: Stores actual data blocks
-- **ResourceManager**: Manages cluster resources
-- **NodeManager**: Manages resources on individual nodes
+- **ResourceManager**: Central resource allocation authority
+- **NodeManager**: Runs on each worker node, manages local resources
+- **ApplicationMaster**: Per-application component coordinating execution
 
 ## Prerequisites
 
@@ -23,10 +29,10 @@ YARN (Yet Another Resource Negotiator) is Hadoop's resource management layer tha
 
 | Role | Hostname | IP | Specs |
 |------|----------|----|-------|
-| NameNode | nn.example.com | 10.0.1.1 | 2 vCPU, 8GB RAM, 50GB HDD |
-| DataNode1 | dn1.example.com | 10.0.1.2 | 2 vCPU, 4GB RAM, 20GB HDD |
-| DataNode2 | dn2.example.com | 10.0.1.3 | 2 vCPU, 4GB RAM, 20GB HDD |
-| DataNode3 | dn3.example.com | 10.0.1.4 | 2 vCPU, 4GB RAM, 20GB HDD |
+| ResourceManager | rm.example.com | 10.0.1.1 | 2 vCPU, 8GB RAM, 50GB HDD |
+| NodeManager1 | nm1.example.com | 10.0.1.2 | 2 vCPU, 4GB RAM, 20GB HDD |
+| NodeManager2 | nm2.example.com | 10.0.1.3 | 2 vCPU, 4GB RAM, 20GB HDD |
+| NodeManager3 | nm3.example.com | 10.0.1.4 | 2 vCPU, 4GB RAM, 20GB HDD |
 
 ## Installation Steps
 
@@ -36,7 +42,7 @@ YARN (Yet Another Resource Negotiator) is Hadoop's resource management layer tha
 # Update system
 sudo apt update && sudo apt upgrade -y
 
-# Install Java 8
+# Install Java 8 (required for Hadoop 3.1.3)
 sudo apt install -y openjdk-8-jdk
 java -version
 
@@ -49,14 +55,14 @@ sudo sed -i '/swap/d' /etc/fstab
 
 # Configure /etc/hosts
 sudo tee -a /etc/hosts > /dev/null <<EOF
-10.0.1.1 nn.example.com nn
-10.0.1.2 dn1.example.com dn1
-10.0.1.3 dn2.example.com dn2
-10.0.1.4 dn3.example.com dn3
+10.0.1.1 rm.example.com rm
+10.0.1.2 nm1.example.com nm1
+10.0.1.3 nm2.example.com nm2
+10.0.1.4 nm3.example.com nm3
 EOF
 
 # Test connectivity
-for host in nn dn1 dn2 dn3; do ping -c 1 $host; done
+for host in rm nm1 nm2 nm3; do ping -c 1 $host; done
 ```
 
 ### 2. Create Hadoop User
@@ -67,13 +73,13 @@ sudo adduser hadoop --disabled-password --gecos ""
 sudo usermod -aG sudo hadoop
 
 # Setup SSH keys (from local machine)
-ssh-keygen -t rsa -f ~/.ssh/hadoop
-for host in nn dn1 dn2 dn3; do
+ssh-keygen -t rsa -f ~/.ssh/hadoop -N ""
+for host in rm nm1 nm2 nm3; do
   ssh-copy-id -i ~/.ssh/hadoop.pub hadoop@$host
 done
 ```
 
-### 3. Download and Install Hadoop
+### 3. Download and Install Minimal Hadoop for YARN
 
 ```bash
 # As hadoop user
@@ -114,20 +120,12 @@ sudo tee /usr/local/hadoop/etc/hadoop/hadoop-env.sh > /dev/null <<EOF
 export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
 EOF
 
-# core-site.xml
+# core-site.xml - minimal configuration
 sudo tee /usr/local/hadoop/etc/hadoop/core-site.xml > /dev/null <<EOF
 <configuration>
   <property>
-    <name>fs.defaultFS</name>
-    <value>hdfs://nn.example.com:8020</value>
-  </property>
-  <property>
     <name>hadoop.tmp.dir</name>
-    <value>/data/hdfs/tmp</value>
-  </property>
-  <property>
-    <name>hadoop.http.staticuser.user</name>
-    <value>hadoop</value>
+    <value>/data/hadoop/tmp</value>
   </property>
   <property>
     <name>io.file.buffer.size</name>
@@ -136,54 +134,12 @@ sudo tee /usr/local/hadoop/etc/hadoop/core-site.xml > /dev/null <<EOF
 </configuration>
 EOF
 
-# hdfs-site.xml
-sudo tee /usr/local/hadoop/etc/hadoop/hdfs-site.xml > /dev/null <<EOF
-<configuration>
-  <property>
-    <name>dfs.namenode.name.dir</name>
-    <value>/data/hdfs/nn</value>
-  </property>
-  <property>
-    <name>dfs.namenode.checkpoint.dir</name>
-    <value>/data/hdfs/snn</value>
-  </property>
-  <property>
-    <name>dfs.client.use.datanode.hostname</name>
-    <value>true</value>
-  </property>
-  <property>
-    <name>dfs.datanode.data.dir</name>
-    <value>/data/hdfs/dn</value>
-  </property>
-  <property>
-    <name>dfs.replication</name>
-    <value>3</value>
-  </property>
-  <property>
-    <name>dfs.blocksize</name>
-    <value>134217728</value>
-  </property>
-  <property>
-    <name>dfs.namenode.accesstime.precision</name>
-    <value>0</value>
-  </property>
-</configuration>
-EOF
-
-# mapred-site.xml
+# mapred-site.xml - minimal configuration
 sudo tee /usr/local/hadoop/etc/hadoop/mapred-site.xml > /dev/null <<EOF
 <configuration>
   <property>
     <name>mapreduce.framework.name</name>
     <value>yarn</value>
-  </property>
-  <property>
-    <name>mapreduce.jobhistory.address</name>
-    <value>nn.example.com:10020</value>
-  </property>
-  <property>
-    <name>mapreduce.jobhistory.webapp.address</name>
-    <value>nn.example.com:19888</value>
   </property>
   <property>
     <name>mapreduce.map.memory.mb</name>
@@ -201,72 +157,39 @@ sudo tee /usr/local/hadoop/etc/hadoop/mapred-site.xml > /dev/null <<EOF
     <name>mapreduce.reduce.java.opts</name>
     <value>-Xmx1280m</value>
   </property>
-  <property>
-    <name>mapreduce.task.io.sort.mb</name>
-    <value>256</value>
-  </property>
-  <property>
-    <name>mapreduce.task.io.sort.factor</name>
-    <value>64</value>
-  </property>
-  <property>
-    <name>mapreduce.reduce.shuffle.parallelcopies</name>
-    <value>20</value>
-  </property>
-  <property>
-    <name>mapreduce.job.ubertask.enable</name>
-    <value>true</value>
-  </property>
-  <property>
-    <name>mapreduce.job.ubertask.maxmaps</name>
-    <value>4</value>
-  </property>
-  <property>
-    <name>mapreduce.map.output.compress</name>
-    <value>true</value>
-  </property>
-  <property>
-    <name>mapreduce.map.output.compress.codec</name>
-    <value>org.apache.hadoop.io.compress.SnappyCodec</value>
-  </property>
 </configuration>
 EOF
 
-# yarn-site.xml
+# yarn-site.xml - YARN configuration
 sudo tee /usr/local/hadoop/etc/hadoop/yarn-site.xml > /dev/null <<EOF
 <configuration>
-  <property>
-    <name>yarn.nodemanager.aux-services</name>
-    <value>mapreduce_shuffle</value>
-  </property>
-  <property>
-    <name>yarn.nodemanager.aux-services.mapreduce_shuffle.class</name>
-    <value>org.apache.hadoop.mapred.ShuffleHandler</value>
-  </property>
+  <!-- ResourceManager Configuration -->
   <property>
     <name>yarn.resourcemanager.hostname</name>
-    <value>nn.example.com</value>
+    <value>rm.example.com</value>
   </property>
   <property>
     <name>yarn.resourcemanager.address</name>
-    <value>nn.example.com:8032</value>
+    <value>rm.example.com:8032</value>
   </property>
   <property>
     <name>yarn.resourcemanager.scheduler.address</name>
-    <value>nn.example.com:8030</value>
+    <value>rm.example.com:8030</value>
   </property>
   <property>
     <name>yarn.resourcemanager.resource-tracker.address</name>
-    <value>nn.example.com:8031</value>
+    <value>rm.example.com:8031</value>
   </property>
   <property>
     <name>yarn.resourcemanager.admin.address</name>
-    <value>nn.example.com:8033</value>
+    <value>rm.example.com:8033</value>
   </property>
   <property>
     <name>yarn.resourcemanager.scheduler.class</name>
     <value>org.apache.hadoop.yarn.server.resourcemanager.scheduler.capacity.CapacityScheduler</value>
   </property>
+
+  <!-- NodeManager Configuration -->
   <property>
     <name>yarn.nodemanager.resource.memory-mb</name>
     <value>3072</value>
@@ -287,6 +210,18 @@ sudo tee /usr/local/hadoop/etc/hadoop/yarn-site.xml > /dev/null <<EOF
     <name>yarn.scheduler.maximum-allocation-vcores</name>
     <value>2</value>
   </property>
+
+  <!-- Auxiliary Services -->
+  <property>
+    <name>yarn.nodemanager.aux-services</name>
+    <value>mapreduce_shuffle</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.aux-services.mapreduce_shuffle.class</name>
+    <value>org.apache.hadoop.mapred.ShuffleHandler</value>
+  </property>
+
+  <!-- Memory and VM Checks (disable for Spark) -->
   <property>
     <name>yarn.nodemanager.pmem-check-enabled</name>
     <value>false</value>
@@ -295,14 +230,8 @@ sudo tee /usr/local/hadoop/etc/hadoop/yarn-site.xml > /dev/null <<EOF
     <name>yarn.nodemanager.vmem-check-enabled</name>
     <value>false</value>
   </property>
-  <property>
-    <name>yarn.log-aggregation-enable</name>
-    <value>true</value>
-  </property>
-  <property>
-    <name>yarn.nodemanager.remote-app-log-dir</name>
-    <value>/tmp/logs</value>
-  </property>
+
+  <!-- Local and Log Directories -->
   <property>
     <name>yarn.nodemanager.local-dirs</name>
     <value>/data/yarn/local</value>
@@ -311,60 +240,52 @@ sudo tee /usr/local/hadoop/etc/hadoop/yarn-site.xml > /dev/null <<EOF
     <name>yarn.nodemanager.log-dirs</name>
     <value>/data/yarn/logs</value>
   </property>
+
+  <!-- Logging -->
+  <property>
+    <name>yarn.log-aggregation-enable</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.remote-app-log-dir</name>
+    <value>/tmp/logs</value>
+  </property>
 </configuration>
 EOF
 ```
 
-### 6. Configure Workers (NameNode only)
+### 6. Create Directories
 
 ```bash
-# workers file
-sudo tee /usr/local/hadoop/etc/hadoop/workers > /dev/null <<EOF
-dn1.example.com
-dn2.example.com
-dn3.example.com
-EOF
-```
-
-### 7. Create Directories
-
-```bash
-# On NameNode
-sudo mkdir -p /data/hdfs /data/yarn
-sudo chown -R hadoop:hadoop /data
-
-# On all DataNodes
-sudo mkdir -p /data/hdfs /data/yarn
+# On all nodes
+sudo mkdir -p /data/hadoop /data/yarn
 sudo chown -R hadoop:hadoop /data
 ```
 
-### 8. Format and Start Cluster
+### 7. Start YARN Services
 
 ```bash
-# Format NameNode (NameNode only)
-hdfs namenode -format
-
-# Start HDFS
-start-dfs.sh
-
-# Start YARN
+# On ResourceManager node
 start-yarn.sh
+
+# Verify ResourceManager is running
+jps | grep ResourceManager
 ```
 
-### 9. Create systemd Service (NameNode)
+### 8. Create systemd Service (ResourceManager)
 
 ```bash
-sudo tee /etc/systemd/system/hadoop.service > /dev/null <<EOF
+sudo tee /etc/systemd/system/yarn.service > /dev/null <<EOF
 [Unit]
-Description=Hadoop HDFS and YARN
+Description=YARN Cluster
 After=network.target
 
 [Service]
 Type=forking
 User=hadoop
 Group=hadoop
-ExecStart=/usr/local/hadoop/sbin/start-all.sh
-ExecStop=/usr/local/hadoop/sbin/stop-all.sh
+ExecStart=/usr/local/hadoop/sbin/start-yarn.sh
+ExecStop=/usr/local/hadoop/sbin/stop-yarn.sh
 Restart=on-failure
 
 [Install]
@@ -372,36 +293,117 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable hadoop
+sudo systemctl enable yarn
+sudo systemctl start yarn
 ```
 
-### 10. Verification
+### 9. Verification
 
 ```bash
-# Check processes
-jps
+# Check YARN status
+echo "YARN Applications:" && yarn application -list
 
-# Test HDFS
-hdfs dfs -mkdir /test
-echo "Hello HDFS" | hdfs dfs -put - /test/hello.txt
-hdfs dfs -cat /test/hello.txt
+# Check node status
+yarn node -list -all
 
-# Check YARN UI at http://nn.example.com:8088
+# Check cluster resource usage
+yarn top
+
+# Check YARN UI (ResourceManager port 8088)
+curl http://rm.example.com:8088/ui2
 ```
 
 ## Port Forwarding
 
-Configure port forwarding for external access:
-- NameNode UI: 9870
-- YARN UI: 8088
+- ResourceManager Web UI: 8088
+- ResourceManager RPC: 8032
 
 ## Troubleshooting
 
-- Ensure SSH key authentication works
-- Check Java version (must be 8 for Hadoop 3.1.3)
+- Ensure Java 8 is used
 - Verify /etc/hosts configuration
-- Check logs in $HADOOP_HOME/logs/
+- Check ResourceManager logs: `$HADOOP_HOME/logs/`
+- Verify YARN startup: `jps | grep -i yarn`
+- Check firewall for port 8032 between nodes
+
+## YARN Architecture Concepts
+
+### ResourceManager Roles
+- **Scheduler**: Allocates resources based on policy
+- **Applications Manager**: Manages application lifecycle
+- **Web UI**: Monitoring and metrics
+
+### NodeManager Roles
+- Launches containers (JVM processes)
+- Reports resource availability
+- Manages logs and local disk resources
+
+### Capacity Scheduler
+Divides cluster into logical queues with guaranteed capacity:
+- Each queue can run multiple applications
+- Fair resource allocation within queue
+- Preemption support for QoS
+
+## Common YARN Commands
+
+```bash
+# Submit an application
+yarn jar hadoop-mapreduce-examples.jar wordcount input output
+
+# List applications
+yarn application -list
+
+# Kill an application
+yarn application -kill <application-id>
+
+# View logs for an application
+yarn logs -applicationId <application-id>
+
+# Check node status
+yarn node -list -all
+
+# View cluster metrics
+yarn cluster metrics
+```
+
+## Integration with Spark
+
+Spark automatically detects YARN when configured with:
+```bash
+spark-submit --master yarn --deploy-mode cluster script.py
+```
+
+YARN will:
+1. Allocate containers on available nodes
+2. Launch Spark executors in containers
+3. Monitor resource usage
+4. Handle task failures and rescheduling
+
+## Performance Tuning
+
+### Memory Configuration
+- `yarn.nodemanager.resource.memory-mb`: Total memory per node
+- `yarn.scheduler.maximum-allocation-mb`: Max per container
+- Leave 1GB per node for OS
+
+### CPU Configuration
+- `yarn.nodemanager.resource.cpu-vcores`: Total vCores
+- Typically matches actual CPU cores
+- Can be oversubscribed for short tasks
+
+### Queue Configuration
+Edit `capacity-scheduler.xml` for production deployments with multiple teams
+
+## Monitoring
+
+Access YARN Web UI at `http://rm.example.com:8088/`
+
+Key metrics:
+- Available/Total memory and vCores
+- Running/Completed applications
+- Node health status
+- Queue utilization
 
 ## Next Steps
 
-Proceed to [03-spark](docs/03-spark/) for Spark installation.
+Proceed to [03-spark](../03-spark/) to install Spark on YARN.

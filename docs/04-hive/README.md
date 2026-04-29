@@ -1,20 +1,26 @@
-# 04. Apache Hive + MySQL Metastore
+# 04. Hive Metastore for Spark + Ozone
 
-This guide covers the installation and configuration of Apache Hive with MySQL as the metastore backend.
+This guide covers the installation and configuration of Hive Metastore as a centralized metadata catalog for Spark and Ozone.
 
 ## Overview
 
-Apache Hive provides a SQL-like interface to data stored in HDFS. MySQL serves as the metastore database to store metadata about tables, partitions, and schemas.
+Hive Metastore is a metadata service that stores information about tables, schemas, partitions, and their locations. In this setup:
+- **Metastore**: Stores metadata in MySQL database
+- **Data Storage**: Files live in Ozone (S3-compatible)
+- **Query Engine**: Spark uses Hive Metastore to understand table schemas
+- **No Hive SQL Engine**: We don't need HiveServer2, just the metadata service
 
-## Architecture
+## Why Hive Metastore?
 
-- **Hive Metastore**: Stores metadata in MySQL
-- **HiveServer2**: Provides JDBC/ODBC interface
-- **Hive CLI**: Command-line interface
+- **Centralized Metadata**: Single source of truth for table schemas
+- **Spark Integration**: Spark can read/write managed tables with Hive support
+- **Data Governance**: Track data lineage and ownership
+- **SQL-like Interface**: Define tables with SQL DDL statements
+- **Partition Pruning**: Optimize queries by skipping unnecessary data
 
 ## Prerequisites
 
-- Hadoop cluster
+- Ozone cluster (running)
 - MySQL server (separate node recommended)
 - Java 8
 
@@ -23,7 +29,7 @@ Apache Hive provides a SQL-like interface to data stored in HDFS. MySQL serves a
 | Component | Node | Hostname |
 |-----------|------|----------|
 | MySQL | db.example.com | Dedicated DB server |
-| Hive | nn.example.com | NameNode |
+| Hive Metastore | metastore.example.com | Metastore server |
 
 ## Installation Steps
 
@@ -42,8 +48,6 @@ sudo tee -a /etc/mysql/mysql.conf.d/mysqld.cnf > /dev/null <<EOF
 [mysqld]
 bind-address = 0.0.0.0
 default-authentication-plugin = mysql_native_password
-EOF
-
 sudo systemctl restart mysql
 
 # Create Hive database and user
@@ -63,18 +67,14 @@ mysql -h db.example.com -u hive -p hive_metastore
 ```bash
 # Create hive user
 sudo adduser hive --disabled-password --gecos ""
-sudo usermod -aG hadoop hive
 
 # Create directories
 sudo mkdir -p /usr/local/hive
-sudo chown -R hive:hadoop /usr/local/hive
+sudo chown -R hive:hive /usr/local/hive
 
-# HDFS directories
-sudo -u hadoop hdfs dfs -mkdir -p /user/hive/warehouse
-sudo -u hadoop hdfs dfs -mkdir -p /tmp/hive
-sudo -u hadoop hdfs dfs -chown -R hive:hadoop /user/hive
-sudo -u hadoop hdfs dfs -chown -R hive:hadoop /tmp/hive
-sudo -u hadoop hdfs dfs -chmod 777 /tmp/hive
+# Create Ozone warehouse bucket (if not exists)
+# This will be done via Ozone CLI or S3 API
+# ozone sh bucket create /hive-warehouse
 ```
 
 ### 3. Download and Install Hive
@@ -116,7 +116,6 @@ EOF
 cp /usr/local/hive/conf/hive-env.sh.template /usr/local/hive/conf/hive-env.sh
 cat >> /usr/local/hive/conf/hive-env.sh <<EOF
 export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
-export HADOOP_HOME=/usr/local/hadoop
 export HIVE_HOME=/usr/local/hive
 export HIVE_CONF_DIR=/usr/local/hive/conf
 EOF
@@ -128,20 +127,6 @@ wget https://repo1.maven.org/maven2/mysql/mysql-connector-java/8.0.33/mysql-conn
 # hive-site.xml
 cat > /usr/local/hive/conf/hive-site.xml <<EOF
 <configuration>
-  <!-- HiveServer2 Configuration -->
-  <property>
-    <name>hive.server2.transport.mode</name>
-    <value>binary</value>
-  </property>
-  <property>
-    <name>hive.server2.thrift.port</name>
-    <value>10000</value>
-  </property>
-  <property>
-    <name>hive.server2.thrift.http.port</name>
-    <value>10001</value>
-  </property>
-
   <!-- Metastore Configuration -->
   <property>
     <name>hive.metastore.db.type</name>
@@ -149,11 +134,11 @@ cat > /usr/local/hive/conf/hive-site.xml <<EOF
   </property>
   <property>
     <name>javax.jdo.option.ConnectionURL</name>
-    <value>jdbc:mysql://db.example.com:3306/hive_metastore?createDatabaseIfNotExist=true&amp;useSSL=false&amp;serverTimezone=UTC</value>
+    <value>jdbc:mysql://db.example.com:3306/hive_metastore?createDatabaseIfNotExist=true</value>
   </property>
   <property>
     <name>javax.jdo.option.ConnectionDriverName</name>
-    <value>com.mysql.cj.jdbc.Driver</value>
+    <value>com.mysql.jdbc.Driver</value>
   </property>
   <property>
     <name>javax.jdo.option.ConnectionUserName</name>
@@ -164,39 +149,97 @@ cat > /usr/local/hive/conf/hive-site.xml <<EOF
     <value>strong_password</value>
   </property>
 
-  <!-- Warehouse Configuration -->
+  <!-- Warehouse Configuration (Ozone) -->
   <property>
     <name>hive.metastore.warehouse.dir</name>
-    <value>/user/hive/warehouse</value>
+    <value>s3a://hive-warehouse/</value>
   </property>
   <property>
-    <name>hive.exec.scratchdir</name>
-    <value>/tmp/hive</value>
-  </property>
-  <property>
-    <name>hive.exec.local.scratchdir</name>
-    <value>/tmp/hive</value>
+    <name>hive.metastore.warehouse.external.dir</name>
+    <value>s3a://hive-external/</value>
   </property>
 
-  <!-- Execution Engine -->
+  <!-- S3 Configuration for Ozone -->
   <property>
-    <name>hive.execution.engine</name>
-    <value>spark</value>
+    <name>fs.s3a.endpoint</name>
+    <value>http://ozone.example.com:9878</value>
+  </property>
+  <property>
+    <name>fs.s3a.access.key</name>
+    <value>your_access_key</value>
+  </property>
+  <property>
+    <name>fs.s3a.secret.key</name>
+    <value>your_secret_key</value>
+  </property>
+  <property>
+    <name>fs.s3a.path.style.access</name>
+    <value>true</value>
   </property>
 
-  <!-- Spark Integration -->
+  <!-- Metastore Server Configuration -->
   <property>
-    <name>spark.home</name>
-    <value>/usr/local/spark</value>
+    <name>hive.metastore.uris</name>
+    <value>thrift://metastore.example.com:9083</value>
   </property>
   <property>
-    <name>spark.master</name>
-    <value>yarn</value>
+    <name>hive.metastore.schema.verification</name>
+    <value>false</value>
+  </property>
+</configuration>
+EOF
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:mysql://db.example.com:3306/hive_metastore?createDatabaseIfNotExist=true</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionDriverName</name>
+    <value>com.mysql.jdbc.Driver</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionUserName</name>
+    <value>hive</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionPassword</name>
+    <value>strong_password</value>
   </property>
 
-  <!-- Security -->
+  <!-- Warehouse Configuration (Ozone) -->
   <property>
-    <name>hive.security.authorization.enabled</name>
+    <name>hive.metastore.warehouse.dir</name>
+    <value>s3a://hive-warehouse/</value>
+  </property>
+  <property>
+    <name>hive.metastore.warehouse.external.dir</name>
+    <value>s3a://hive-external/</value>
+  </property>
+
+  <!-- S3 Configuration for Ozone -->
+  <property>
+    <name>fs.s3a.endpoint</name>
+    <value>http://ozone.example.com:9878</value>
+  </property>
+  <property>
+    <name>fs.s3a.access.key</name>
+    <value>your_access_key</value>
+  </property>
+  <property>
+    <name>fs.s3a.secret.key</name>
+    <value>your_secret_key</value>
+  </property>
+  <property>
+    <name>fs.s3a.path.style.access</name>
+    <value>true</value>
+  </property>
+
+  <!-- Metastore Server Configuration -->
+  <property>
+    <name>hive.metastore.uris</name>
+    <value>thrift://metastore.example.com:9083</value>
+  </property>
+  <property>
+    <name>hive.metastore.schema.verification</name>
     <value>false</value>
   </property>
 </configuration>
@@ -215,7 +258,7 @@ cd /usr/local/hive/bin
 schematool -dbType mysql -initSchema
 ```
 
-### 7. Create Systemd Services
+### 7. Create Systemd Service
 
 ```bash
 # Metastore service
@@ -227,7 +270,7 @@ After=network.target mysql.service
 [Service]
 Type=simple
 User=hive
-Group=hadoop
+Group=hive
 Environment=HIVE_CONF_DIR=/usr/local/hive/conf
 ExecStart=/usr/local/hive/bin/hive --service metastore
 Restart=on-failure
@@ -236,27 +279,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 EOF
 
-# HiveServer2 service
-sudo tee /etc/systemd/system/hive-server2.service > /dev/null <<EOF
-[Unit]
-Description=HiveServer2
-After=network.target hive-metastore.service
-
-[Service]
-Type=simple
-User=hive
-Group=hadoop
-Environment=HIVE_CONF_DIR=/usr/local/hive/conf
-ExecStart=/usr/local/hive/bin/hive --service hiveserver2
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
 sudo systemctl daemon-reload
-sudo systemctl enable hive-metastore hive-server2
-sudo systemctl start hive-metastore hive-server2
+sudo systemctl enable hive-metastore
+sudo systemctl start hive-metastore
 ```
 
 ### 8. Update Spark Configuration
@@ -272,40 +297,44 @@ EOF
 cp /usr/local/hive/conf/hive-site.xml /usr/local/spark/conf/
 ```
 
-### 9. Test Hive
+### 8. Test Metastore
 
 ```bash
-# Test metastore
-hive -e "SHOW DATABASES;"
-
-# Create test table
-hive -e "
-CREATE TABLE test_table (id INT, name STRING)
-ROW FORMAT DELIMITED FIELDS TERMINATED BY ','
-STORED AS TEXTFILE;
-
-INSERT INTO test_table VALUES (1, 'test');
-SELECT * FROM test_table;
-"
-
-# Test from Spark
+# Test metastore connection from Spark
 pyspark --master yarn
 from pyspark.sql import SparkSession
 spark = SparkSession.builder.appName("test").enableHiveSupport().getOrCreate()
-spark.sql("SHOW DATABASES").show()
-spark.sql("SELECT * FROM test_table").show()
+
+# Create database
+spark.sql("CREATE DATABASE IF NOT EXISTS test_db")
+
+# Create table
+spark.sql("""
+CREATE TABLE test_db.test_table (id INT, name STRING)
+USING parquet
+LOCATION 's3a://hive-warehouse/test_db.db/test_table'
+""")
+
+# Insert data
+spark.sql("INSERT INTO test_db.test_table VALUES (1, 'test')")
+
+# Query data
+spark.sql("SELECT * FROM test_db.test_table").show()
+
+# Verify metastore stores metadata
+spark.sql("SHOW TABLES IN test_db").show()
 ```
 
 ## Port Forwarding
 
-- HiveServer2: 10000 (JDBC), 10002 (Web UI)
+- Metastore: 9083 (Thrift)
 
 ## Troubleshooting
 
-- Check MySQL connectivity
-- Verify HDFS permissions
-- Ensure Java 8 is used
-- Check metastore initialization logs
+- Check MySQL connectivity: `mysql -h db.example.com -u hive -p hive_metastore`
+- Verify Ozone S3 access: Test with AWS CLI configured for Ozone
+- Ensure Java 8 is used: `java -version`
+- Check metastore logs: `journalctl -u hive-metastore -f`
 
 ## Next Steps
 

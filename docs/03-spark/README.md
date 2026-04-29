@@ -4,7 +4,7 @@ This guide covers the installation and configuration of Apache Spark running on 
 
 ## Overview
 
-Apache Spark is a unified analytics engine for large-scale data processing. Jupyter Lab provides an interactive development environment with PySpark and Scala kernels.
+Apache Spark is a unified analytics engine for large-scale data processing. In this setup, Spark reads from Apache Ozone (S3-compatible storage) using Hive Metastore for metadata. Jupyter Lab provides an interactive development environment with PySpark and Scala kernels.
 
 ## Prerequisites
 
@@ -58,11 +58,15 @@ cat >> /usr/local/spark/conf/spark-defaults.conf <<EOF
 spark.master                     yarn
 spark.yarn.queue                 default
 spark.eventLog.enabled           true
-spark.eventLog.dir               hdfs://nn.example.com:8020/user/hadoop/applicationHistory
-spark.history.fs.logDirectory    hdfs://nn.example.com:8020/user/hadoop/applicationHistory
+spark.eventLog.dir               s3a://spark-history/applicationHistory
+spark.history.fs.logDirectory    s3a://spark-history/applicationHistory
 spark.driver.memory              1g
 spark.serializer                org.apache.spark.serializer.KryoSerializer
 spark.sql.catalogImplementation  hive
+spark.hadoop.fs.s3a.endpoint     http://ozone.example.com:9000
+spark.hadoop.fs.s3a.access.key   <ozone_access_key>
+spark.hadoop.fs.s3a.secret.key   <ozone_secret_key>
+spark.hadoop.fs.s3a.path.style.access true
 EOF
 ```
 
@@ -76,11 +80,13 @@ dn3.example.com
 EOF
 ```
 
-### 5. Create HDFS directories
+### 5. Create Ozone buckets for Spark
 
 ```bash
-# Create application history directory
-hdfs dfs -mkdir -p /user/hadoop/applicationHistory
+# Create buckets for Spark history and temporary data
+ozone sh volume create /spark
+ozone sh bucket create /spark/history
+ozone sh bucket create /spark/tmp
 ```
 
 ### 6. Start Spark History Server
@@ -243,10 +249,11 @@ from pyspark.sql import SparkSession
 spark = SparkSession.builder \
     .appName("DataAnalysis") \
     .master("yarn") \
+    .enableHiveSupport() \
     .getOrCreate()
 
-# Read data
-df = spark.read.csv("hdfs://nn.example.com:8020/data/input.csv", header=True, inferSchema=True)
+# Read data from Ozone
+df = spark.read.csv("s3a://data/input.csv", header=True, inferSchema=True)
 
 # Process data
 result = df.groupBy("category").count()
@@ -254,8 +261,11 @@ result = df.groupBy("category").count()
 # Show results
 result.show()
 
-# Save to HDFS
-result.write.mode("overwrite").parquet("hdfs://nn.example.com:8020/data/output.parquet")
+# Save to Ozone (managed by Hive)
+result.write.mode("overwrite").parquet("s3a://data/output.parquet")
+
+# Or save as Hive table
+result.write.mode("overwrite").format("parquet").option("path", "s3a://data/tables/result").saveAsTable("result_table")
 ```
 
 ### Scala Spark
@@ -266,12 +276,13 @@ import org.apache.spark.sql.SparkSession
 val spark = SparkSession.builder()
     .appName("DataAnalysis")
     .master("yarn")
+    .enableHiveSupport()
     .getOrCreate()
 
 val df = spark.read
     .option("header", "true")
     .option("inferSchema", "true")
-    .csv("hdfs://nn.example.com:8020/data/input.csv")
+    .csv("s3a://data/input.csv")
 
 val result = df.groupBy("category").count()
 
@@ -279,7 +290,7 @@ result.show()
 
 result.write
     .mode("overwrite")
-    .parquet("hdfs://nn.example.com:8020/data/output.parquet")
+    .parquet("s3a://data/output.parquet")
 ```
 
 ## Troubleshooting
