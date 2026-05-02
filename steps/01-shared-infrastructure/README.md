@@ -12,11 +12,11 @@ Shared infrastructure is a common foundation for multiple platform components. I
 
 ## Shared Node Topology
 
-| Component | Node | Hostname |
-|-----------|------|----------|
-| Database | PostgreSQL server | metadb.example.com / postgres-meta-01 |
-| Broker | RabbitMQ server | broker.example.com / rabbitmq-01 |
-| Cache | Redis server | redis.example.com / redis-01 |
+| Role | Component  | Node | Hostname |
+|-----------|------|----------|----------|
+| Database | PostgreSQL server | metadb.example.com | postgres-meta-01 |
+| Broker | RabbitMQ server | broker.example.com | rabbitmq-01 |
+| Cache | Redis server | redis.example.com  | redis-01 |
 
 ## Why this layer exists
 
