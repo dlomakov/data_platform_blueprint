@@ -338,4 +338,4 @@ spark.sql("SHOW TABLES IN test_db").show()
 
 ## Next Steps
 
-Proceed to [05-airflow](docs/05-airflow/) for workflow orchestration setup.
+Proceed to [06-airflow](steps/06-airflow/) for workflow orchestration setup.

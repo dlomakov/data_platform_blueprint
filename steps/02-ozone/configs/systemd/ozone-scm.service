@@ -1,0 +1,19 @@
+[Unit]
+Description=Apache Ozone Storage Container Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ozone
+Group=ozone
+Type=forking
+Environment=OZONE_HOME=/opt/ozone/current
+Environment=OZONE_CONF_DIR=/etc/ozone/conf
+ExecStart=/opt/ozone/current/bin/ozone --daemon start scm
+ExecStop=/opt/ozone/current/bin/ozone --daemon stop scm
+Restart=on-failure
+LimitNOFILE=100000
+LimitNPROC=65535
+
+[Install]
+WantedBy=multi-user.target

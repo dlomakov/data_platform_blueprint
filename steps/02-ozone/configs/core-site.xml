@@ -1,0 +1,11 @@
+<configuration>
+  <property>
+    <name>fs.ofs.impl</name>
+    <value>org.apache.hadoop.fs.ozone.RootedOzoneFileSystem</value>
+  </property>
+
+  <property>
+    <name>fs.defaultFS</name>
+    <value>ofs://om.example.com/</value>
+  </property>
+</configuration>

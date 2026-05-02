@@ -302,4 +302,4 @@ result.write
 
 ## Next Steps
 
-Proceed to [04-hive](docs/04-hive/) for Hive metastore setup.
+Proceed to [05-hive](steps/05-hive/) for Hive metastore setup.

@@ -38,14 +38,15 @@ This repository contains a comprehensive blueprint for building a production-lik
 ## Deployment Steps
 
 **Core Infrastructure** (required in order):
-1. [01-ozone](docs/01-ozone/) - Apache Ozone (S3-compatible storage)
-2. [02-yarn](docs/02-yarn/) - YARN (resource management for Spark)
-3. [03-spark](docs/03-spark/) - Apache Spark on YARN + Jupyter Lab
-4. [04-hive](docs/04-hive/) - Hive Metastore (metadata for Spark+Ozone)
+1. [01-shared-infrastructure](steps/01-shared-infrastructure/) - Shared infrastructure for databases, broker, and cache
+2. [02-ozone](steps/02-ozone/) - Apache Ozone (S3-compatible storage)
+3. [03-yarn](steps/03-yarn/) - YARN (resource management for Spark)
+4. [04-spark](steps/04-spark/) - Apache Spark on YARN + Jupyter Lab
+5. [05-hive](steps/05-hive/) - Hive Metastore (metadata for Spark+Ozone)
 
 **Additional Components**:
-5. [05-airflow](docs/05-airflow/) - Apache Airflow (orchestration)
-6. [06-clickhouse](docs/06-clickhouse/) - ClickHouse (analytical queries)
+6. [06-airflow](steps/06-airflow/) - Apache Airflow (orchestration)
+7. [07-clickhouse](steps/07-clickhouse/) - ClickHouse (analytical queries)
 
 ## Prerequisites
 
@@ -81,7 +82,7 @@ This repository contains a comprehensive blueprint for building a production-lik
 
 ## Quick Start
 
-Follow the numbered directories in order. Each directory contains detailed setup instructions, configuration files, and scripts.
+Follow the numbered step directories in order. Each directory contains detailed setup instructions, configuration examples, and operational guidance.
 
 ## Contributing
 

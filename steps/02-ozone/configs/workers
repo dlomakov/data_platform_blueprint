@@ -1,0 +1,6 @@
+# Ozone DataNode worker hostnames
+s3g1.example.com
+s3g2.example.com
+dn1.example.com
+dn2.example.com
+dn3.example.com

@@ -1,0 +1,19 @@
+[Unit]
+Description=Apache Ozone Recon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ozone
+Group=ozone
+Type=forking
+Environment=OZONE_HOME=/opt/ozone/current
+Environment=OZONE_CONF_DIR=/etc/ozone/conf
+ExecStart=/opt/ozone/current/bin/ozone --daemon start recon
+ExecStop=/opt/ozone/current/bin/ozone --daemon stop recon
+Restart=on-failure
+LimitNOFILE=100000
+LimitNPROC=65535
+
+[Install]
+WantedBy=multi-user.target
